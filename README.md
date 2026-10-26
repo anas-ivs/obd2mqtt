@@ -26,7 +26,7 @@ Car (OBD2 dongle) ──Bluetooth LE──► ESP32 in the garage ──WiFi─�
 - ELM327 terminal in the browser
 - MQTT auto-discovery: sensors appear automatically as a device in Home Assistant
 - **Lets the car sleep:** below the sleep voltage only the 12 V is checked (every 30 min) – no CAN requests, so the car is never woken; "Poll now" doesn't wake it either
-- **Smart poll intervals** (both cars): every 60 s while charging (AC/DC), 3 × every 5 min when awake, then every 30 min; dongle not found → next attempt after 30 min
+- **Smart poll intervals** (both cars): every 60 s while charging (AC/DC), 3 × every 5 min when awake, then every 30 min; dongle not reachable (car away or dongle asleep) → look every 15 min, poll at once when it is back
 - Car card shows when the next poll happens (with countdown); Home Assistant sensors "Last data" and "Next poll"
 - 12 V protection (ATRV), BLE disconnects between polls so the dongle can sleep
 - Setup access point with captive portal, mDNS (`http://obd2mqtt.local`), OTA updates, optional password protection
@@ -154,8 +154,8 @@ Discovery is published under `homeassistant/<component>/obd2mqtt_xxxxxx_car1_<id
 ## Notes
 
 - **Let the car sleep:** every OBD request wakes the car. If the 12 V voltage is below the sleep threshold (default 13.2 V – car off, not charging), the bridge sends no requests and only checks the voltage every 30 min; as soon as the car wakes up by itself, normal polling resumes. "Poll now" never wakes a sleeping car. Adjustable under Settings → Polling.
-- **Poll intervals** (Settings → Polling, same for both cars): charging every 60 s; awake but not charging 3 polls every 5 min, then every 30 min; dongle not found → next attempt after 30 min (after a failed setup with the dongle in range: 2 quick retries after 60 s). Values with a longer profile interval (odometer, SOH) keep their own.
-- **12 V battery:** BLE is disconnected between polls and polling pauses below 12.2 V. If the car doesn't respond, the bridge waits 10 min. Use a dongle with auto-sleep (e.g. Vgate iCar Pro BLE, vLinker MC+/FS BLE, OBDLink CX).
+- **Poll intervals** (Settings → Polling, same for both cars): charging every 60 s; awake but not charging 3 polls every 5 min, then every 30 min; dongle not reachable (car away or dongle asleep) → look every 15 min and poll everything as soon as it is back (after a failed setup with the dongle in range: 2 quick retries after 60 s). No answer while the 12 V is high (NO DATA, e.g. 12 V top-up) → next attempt after 30 min. No data for 30 min (e.g. driven off while charging) → charging values set to 0 once, so HA doesn't keep showing the retained "charging". Values with a longer profile interval (odometer, SOH) keep their own.
+- **12 V battery:** BLE is disconnected between polls and polling pauses below 12.2 V. If the car doesn't respond, the bridge waits 30 min. Use a dongle with auto-sleep (e.g. Vgate iCar Pro BLE, vLinker MC+/FS BLE, OBDLink CX).
 - **When does the car respond?** On the IONIQ 5 the BMS usually only responds with ignition on or while charging. While asleep you get `NO DATA`. The last value is kept in Home Assistant (retained).
 - Only **BLE** dongles (Bluetooth 4.0+) are supported, no Bluetooth Classic adapters (SPP).
 - **Dongle quality matters:** cheap clones ("OBDII v1.5", MTU 23) often deliver long multi-frame responses truncated – the bridge retries, but values arrive later and the log shows retries. Good dongles (WiCAN Pro, vLinker, Vgate iCar 2S Pro, OBDLink CX; MTU 247) are noticeably more reliable. A BLE dongle accepts only **one** connection: close OBD apps on your phone (or switch off Bluetooth) while the bridge is running.

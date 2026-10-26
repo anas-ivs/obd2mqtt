@@ -62,11 +62,12 @@ struct AppConfig {
                                         // (PIDs with a longer profile interval, e.g. odometer/SOH, keep theirs)
   uint32_t awakeFastPolls = 3;          // awake, not charging: this many polls at normalIntervalSec …
   uint32_t awakeSlowSec = 1800;         // … then every N s (0 = stay at normalIntervalSec)
-  uint32_t dongleRetryMin = 30;         // dongle not found → next attempt after N min
+  uint32_t chargeResetMin = 30;         // no data for N min → charging values (sleep_zero PIDs) set to 0 once (0 = off)
+  uint32_t awayRetryMin = 15;           // dongle not reachable (car away or dongle asleep) → look for it every N min
   uint32_t cmdTimeoutMs = 3000;
   bool keepConnected = false;           // Keep BLE connected between polls
   int bleTxPower = 9;                   // Bluetooth transmit power in dBm (classic ESP32: max 9, S3/C3: up to 20)
-  uint32_t backoffSec = 600;            // Pause when the car does not respond (0 = off)
+  uint32_t backoffSec = 1800;           // Pause when the car does not respond, e.g. NO DATA during a 12 V top-up (0 = off)
 
   // Status LED (WS2812 RGB): GPIO of the board's LED (-1 = none), brightness 0–100 % (0 = off)
 #ifdef PIN_NEOPIXEL

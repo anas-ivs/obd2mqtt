@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.11
+- Charging values no longer stuck: if a car delivers no data for 30 min (driven off while charging, dongle unreachable, or nothing since a restart), charging, DC charging, charging power and HV current are set to 0 once (log: “No data for 30 min – charging values reset to 0”). Setting “Reset charging values after no data for”, 0 = off. SoC, odometer etc. keep their last value; a charging car is polled every minute and never hits the timer
+
+## 0.7.10
+- Dongle not reachable (car away, or the dongle sleeps with the car): the bridge looks for it every 15 min (setting, replaces “Dongle not found – next attempt after” 30 min) and polls all values as soon as it is back – unless the car is asleep, then only the 12 V is checked. Before, a car driven off while its dongle slept was only found up to 30 min after it came back, often already asleep
+- No answer while the 12 V is high (NO DATA, e.g. while the car tops up its 12 V battery): next attempt after 30 min instead of 10 min (default of “Pause when car does not respond”; existing settings keep their value)
+- Clearer log: “Dongle reachable again – polling all values” / “… car asleep (12V 12.6 V), only the 12V is checked”, “Still asleep (12V …)” at most once an hour, “not reachable” once per absence; car card shows “Dongle not reachable · next look …”
+
 ## 0.7.9
 - Manual (Help): new section “Status LED” with all colours, and an updated “How often is polled?” (charging / awake / asleep / dongle not found intervals); old language-switch row removed
 - Settings → Status LED: colour legend instead of the long hint text

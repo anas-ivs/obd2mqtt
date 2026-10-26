@@ -42,6 +42,10 @@ struct Car {
   uint32_t lastConnectOk = 0;
   uint32_t lastDataMs = 0;            // millis() of the last cycle with at least one valid value
   bool needWarmup = false;            // after connect/init: send 3E00 once before the first long query
+  bool away = false;                  // dongle not reachable (car away or dongle asleep) → look for it every awayRetryMin
+  bool chargeCleared = false;         // charging values already reset after chargeResetMin without data
+  bool justBack = false;              // dongle reachable again this cycle → log the outcome once
+  uint32_t lastAsleepLog = 0;         // "still asleep" log line at most once an hour
   uint8_t quickRetries = 0;           // retries after 60 s when the dongle was in range but setup failed
   bool unreachLogged = false;         // log "dongle sleeps with the car" only once
   uint32_t pollCycles = 0;
@@ -344,7 +348,8 @@ static uint32_t msUntilNextPoll(Car& c, uint32_t now, const char*& why) {
   int32_t wait = (int32_t)(c.nextConnectTry - now);
   uint32_t due = msUntilNextDue(c, now);
   uint32_t ms = wait > 0 ? max((uint32_t)wait, due == UINT32_MAX ? 0 : due) : due;
-  if (c.carAsleep && cfg.sleepVoltage > 0) why = "check";
+  if (c.away && wait > 0) why = "away";
+  else if (c.carAsleep && cfg.sleepVoltage > 0) why = "check";
   else if (wait > 0 && c.quickRetries) why = "quick";
   else if (wait > 0 && !c.lastError.isEmpty()) why = "retry";
   else why = "poll";
@@ -413,22 +418,28 @@ static void pollDue() {
       return;
     }
     C->quickRetries = 0;
-    C->nextConnectTry = millis() + (asleep ? cfg.sleepCheckMin : cfg.dongleRetryMin) * 60000UL;
-    // When the car sleeps, the dongle (e.g. WiCAN) often sleeps too → don't repeat the same message every time
-    if (asleep) {
-      if (!C->unreachLogged)
-        clog("BLE: %s – dongle probably sleeps with the car, checking every %lu min (not reported again)", err.c_str(), (unsigned long)cfg.sleepCheckMin);
-      C->unreachLogged = true;
-    } else
-      clog("BLE: %s – retry in %lu min", err.c_str(), (unsigned long)cfg.dongleRetryMin);
+    // Not reachable: car away, or the dongle sleeps with the car. Either way there is no CAN traffic, so looking
+    // often can't wake the car – and a car that was driven off while its dongle slept is found soon after it is back.
+    C->away = true;
+    C->nextConnectTry = millis() + cfg.awayRetryMin * 60000UL;
+    // Same message every time → only once until the dongle is back
+    if (!C->unreachLogged)
+      clog("BLE: %s – looking for the dongle every %lu min (not reported again)", err.c_str(), (unsigned long)cfg.awayRetryMin);
+    C->unreachLogged = true;
     std::lock_guard<std::mutex> lk(mtx);
     C->lastError = err;
     return;
   }
   C->quickRetries = 0;
-  if (C->unreachLogged) {
+  if (C->away) {
+    // Dongle back (car home, or dongle woke up): everything is due now – the sleep check below still keeps a
+    // sleeping car asleep. The outcome (polled / only 12 V) is logged below.
+    C->away = false;
+    C->awakePolls = 0;
+    C->justBack = true;
     C->unreachLogged = false;
-    clog("%s", "Dongle reachable again");
+    std::lock_guard<std::mutex> lk(mtx);
+    for (auto& s : C->states) s.lastPoll = 0;
   }
 
   // 12V protection
@@ -477,6 +488,7 @@ static void pollDue() {
     if (asleep != C->carAsleep) {
       C->carAsleep = asleep;
       C->awakePolls = 0;
+      C->lastAsleepLog = millis();   // "Car asleep" below; the hourly "still asleep" line starts an hour later
       ElmBle::quiet = asleep;
       MqttHa::publishText(C->idx, "car_awake", asleep ? "OFF" : "ON");
       if (asleep) {
@@ -504,6 +516,12 @@ static void pollDue() {
       bool sleepPollDue = cfg.sleepPollMin > 0 && v > 11.9f &&
                           (C->lastSleepPoll == 0 || now - C->lastSleepPoll >= cfg.sleepPollMin * 60000UL);
       if (!sleepPollDue) {
+        // Explain the quiet periods: once when the dongle is back, then at most once an hour
+        if (C->justBack) clog("Dongle reachable again – car asleep (12V %.1f V), only the 12V is checked", v);
+        else if (!force && (!C->lastAsleepLog || now - C->lastAsleepLog >= 3600000UL))
+          clog("Still asleep (12V %.1f V) – only the 12V is checked", v);
+        if (C->justBack || !C->lastAsleepLog || now - C->lastAsleepLog >= 3600000UL) C->lastAsleepLog = now;
+        C->justBack = false;
         if (!cfg.keepConnected) dropLink();
         C->nextConnectTry = now + cfg.sleepCheckMin * 60000UL;   // check only the voltage again later (doesn't wake the car)
         return;
@@ -511,6 +529,10 @@ static void pollDue() {
       C->lastSleepPoll = now;
       clog("Polling while asleep (every %lu min)", (unsigned long)cfg.sleepPollMin);
     }
+  }
+  if (C->justBack) {
+    C->justBack = false;
+    clog("%s", "Dongle reachable again – polling all values");
   }
 
   // Warm-up (only if the car is awake or may be woken): the first long message after
@@ -1050,6 +1072,34 @@ void setPaused(bool p, bool bleOff) {
   if (p) logf("%s", "Polling paused (firmware update)");
 }
 
+// No data for chargeResetMin (car driven off while charging, dongle unreachable, or nothing since a restart):
+// set the charging values (sleep_zero PIDs) to 0 once – otherwise the retained "charging" stays in MQTT forever.
+// A charging car is polled every minute, so it never gets here.
+static void resetStaleCharging(Car& c) {
+  if (!cfg.chargeResetMin || c.chargeCleared || !cfg.cars[c.idx].enabled || !MqttHa::connected()) return;
+  if (millis() - c.lastDataMs < cfg.chargeResetMin * 60000UL) return;   // lastDataMs 0 = since boot
+  c.chargeCleared = true;
+  const Profile& prof = profiles[c.idx];
+  bool any = false;
+  for (size_t i = 0; i < prof.pids.size() && i < c.states.size(); i++) {
+    const PidDef& p = prof.pids[i];
+    if (!p.enabled || !p.sleepZero || c.states[i].value == 0) continue;   // NaN (unknown since restart) counts too
+    {
+      std::lock_guard<std::mutex> lk(mtx);
+      c.states[i].value = 0;
+    }
+    MqttHa::publishValue(c.idx, p.id, 0, p.precision);
+    any = true;
+  }
+  if (!any) return;
+  logf("[%s] No data for %lu min – charging values reset to 0", carName(c.idx).c_str(), (unsigned long)cfg.chargeResetMin);
+  Car* prev = C;
+  C = &c;
+  publishStateJson();
+  C = prev;
+  refreshCharging(c);
+}
+
 // Car that may be polled automatically (enabled, dongle configured, polling on or "Poll now" pending)
 static bool pollable(Car& c) {
   const CarConfig& cc = cfg.cars[c.idx];
@@ -1117,6 +1167,7 @@ void loop() {
     const uint32_t data0 = pc.lastDataMs;
     pollDue();
     refreshCharging(pc);
+    if (pc.lastDataMs != data0) pc.chargeCleared = false;   // fresh data → the timer starts again
     // Awake, not charging: count the polls with data; after awakeFastPolls switch to the slow interval
     if (pc.lastDataMs != data0 && !pc.charging && !(pc.carAsleep && cfg.sleepVoltage > 0) && pc.awakePolls < 255) {
       pc.awakePolls++;
@@ -1126,6 +1177,8 @@ void loop() {
     publishNextPoll(cars[pick]);
     lastServed = pick;
   }
+
+  for (auto& c : cars) resetStaleCharging(c);
 
   // Let the connected dongle sleep when its car has nothing to do for a while
   for (auto& c : cars) {

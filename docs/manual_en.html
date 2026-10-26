@@ -142,7 +142,8 @@ mark{background:#ffe58a;color:#000;border-radius:3px;padding:0 1px}
 <tr><td>Poll interval when awake</td><td>Interval while the car is awake and not charging. 0 = profile intervals.</td><td>300 s</td></tr>
 <tr><td>Awake, not charging: polls, then slower</td><td>After this many polls at the awake interval (car awake but not charging), the bridge switches to the slower interval below. Charging, waking up and Poll now start the count again.</td><td>3</td></tr>
 <tr><td>… then poll every</td><td>Slow interval when awake and not charging. 0 = never slower.</td><td>1800 s</td></tr>
-<tr><td>Dongle not found – next attempt after</td><td>Waiting time if the dongle is not reachable (car away). “Poll now” connects immediately.</td><td>30 min</td></tr>
+<tr><td>Reset charging values after no data for</td><td>If a car delivers no data for this long (driven off while charging, dongle unreachable, or nothing since a restart), charging, DC charging, charging power and HV current are set to 0 once – otherwise Home Assistant would keep showing “charging” from the retained MQTT value. A charging car is polled every minute, so this never hits a real charge. SoC, odometer etc. keep their last value. 0 = off.</td><td>30 min</td></tr>
+<tr><td>Dongle not reachable – look every</td><td>If the dongle cannot be reached (car away, or the dongle sleeps with the car), the bridge looks for it this often. That sends nothing to the car, so it cannot wake it. When the dongle is back, everything is polled at once – unless the car is asleep, then only the 12 V is checked. “Poll now” connects immediately.</td><td>15 min</td></tr>
 <tr><td>Pause when car does not respond</td><td>Waiting time if the car is asleep.</td><td>600 s</td></tr>
 <tr><td>Keep BLE connected permanently</td><td>“no” = dongle may sleep between polls (recommended).</td><td>no</td></tr>
 <tr><td>IP address</td><td>“automatic (DHCP)” or a static address. “Use current values” fills in IP, mask, gateway and DNS of the running connection. The address must be outside the router's DHCP range. If the static IP does not work after the restart (no WiFi or MQTT broker not reachable), the bridge automatically uses DHCP and reports this in the log and under System.</td><td>DHCP</td></tr>
@@ -183,7 +184,8 @@ mark{background:#ffe58a;color:#000;border-radius:3px;padding:0 1px}
 <tr><td>Charging (AC or DC – value “Charging” or “DC charging” = 1)</td><td>every 60 s</td></tr>
 <tr><td>Awake, not charging</td><td>3 polls every 5 min, then every 30 min</td></tr>
 <tr><td>Asleep (12 V below “Car asleep below”)</td><td>no queries – only the 12 V is checked every 30 min</td></tr>
-<tr><td>Dongle not found</td><td>next attempt after 30 min (after a failed setup with the dongle in range: 2 quick retries after 60 s)</td></tr>
+<tr><td>Dongle not reachable (car away or dongle asleep)</td><td>look for the dongle every 15 min; when found: all values polled at once (a sleeping car is still not woken); after a failed setup with the dongle in range: 2 quick retries after 60 s</td></tr>
+<tr><td>Awake by 12 V but no answer (NO DATA, e.g. 12 V top-up)</td><td>next attempt after 30 min (“Pause when car does not respond”)</td></tr>
 </table>
 <p>Values with a longer interval in the profile (odometer, SOH) keep their own. The car card shows when the next poll happens; Home Assistant has the sensor “Next poll”. <b>Poll now</b> polls right away – a sleeping car is not woken, only its 12 V is checked.</p>
 </section>

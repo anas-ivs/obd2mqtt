@@ -89,7 +89,8 @@ void configToJson(JsonDocument& d, bool mask) {
   d["low_batt_voltage"] = cfg.lowBattVoltage;
   d["charge_interval_sec"] = cfg.chargeIntervalSec;
   d["normal_interval_sec"] = cfg.normalIntervalSec;
-  d["dongle_retry_min"] = cfg.dongleRetryMin;
+  d["away_retry_min"] = cfg.awayRetryMin;
+  d["charge_reset_min"] = cfg.chargeResetMin;
   d["awake_fast_polls"] = cfg.awakeFastPolls;
   d["awake_slow_sec"] = cfg.awakeSlowSec;
   d["cmd_timeout_ms"] = cfg.cmdTimeoutMs;
@@ -181,7 +182,8 @@ void configFromJson(JsonVariantConst s) {
   if (s["normal_interval_sec"].is<int>()) cfg.normalIntervalSec = constrain(s["normal_interval_sec"].as<int>(), 0, 86400);
   if (s["awake_fast_polls"].is<int>()) cfg.awakeFastPolls = constrain(s["awake_fast_polls"].as<int>(), 0, 100);
   if (s["awake_slow_sec"].is<int>()) cfg.awakeSlowSec = constrain(s["awake_slow_sec"].as<int>(), 0, 86400);
-  if (s["dongle_retry_min"].is<int>()) cfg.dongleRetryMin = constrain(s["dongle_retry_min"].as<int>(), 1, 240);
+  if (s["charge_reset_min"].is<int>()) cfg.chargeResetMin = constrain(s["charge_reset_min"].as<int>(), 0, 1440);
+  if (s["away_retry_min"].is<int>()) cfg.awayRetryMin = constrain(s["away_retry_min"].as<int>(), 1, 240);
   if (s["cmd_timeout_ms"].is<int>()) cfg.cmdTimeoutMs = constrain(s["cmd_timeout_ms"].as<int>(), 500, 15000);
   if (s["keep_connected"].is<bool>()) cfg.keepConnected = s["keep_connected"];
   if (s["ble_tx_power"].is<int>()) cfg.bleTxPower = constrain(s["ble_tx_power"].as<int>(), 0, BLE_TX_MAX);
