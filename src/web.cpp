@@ -230,9 +230,10 @@ void begin() {
     JsonDocument d;
     if (deserializeJson(d, body(r))) return sendMsg(r, false, "Invalid JSON");
     String t = d["type"] | "";
-    Poller::JobType jt = t == "scan" ? Poller::JOB_SCAN : t == "test" ? Poller::JOB_TEST : t == "diag" ? Poller::JOB_DIAG : Poller::JOB_RAW;
+    Poller::JobType jt = t == "scan" ? Poller::JOB_SCAN : t == "test" ? Poller::JOB_TEST : t == "diag" ? Poller::JOB_DIAG
+                        : t == "pidscan" ? Poller::JOB_PIDSCAN : Poller::JOB_RAW;
     String cmd = d["cmd"] | "";
-    if (jt != Poller::JOB_SCAN && jt != Poller::JOB_DIAG && cmd.isEmpty()) return sendMsg(r, false, "Command missing");
+    if (jt != Poller::JOB_SCAN && jt != Poller::JOB_DIAG && jt != Poller::JOB_PIDSCAN && cmd.isEmpty()) return sendMsg(r, false, "Command missing");
     if (Poller::isPaused()) return sendMsg(r, false, "Not available in safe mode / during an update", 409);
     if (!Poller::submitJob(jt, d["car"] | 0, d["header"] | "", cmd, d["formula"] | "", d["cap"] | 0.0f, d["cons"] | 0.0f))
       return sendMsg(r, false, "Another job is already running", 409);
@@ -453,7 +454,9 @@ void begin() {
     AsyncWebServerResponse* res = r->beginChunkedResponse("text/plain; charset=utf-8", [](uint8_t* buf, size_t maxLen, size_t index) -> size_t {
       return Poller::diagChunk(index, buf, maxLen);
     });
-    if (r->hasParam("dl")) res->addHeader("Content-Disposition", "attachment; filename=\"obd2mqtt-diagnose.txt\"");
+    if (r->hasParam("dl"))
+      res->addHeader("Content-Disposition", r->hasParam("scan") ? "attachment; filename=\"obd2mqtt-pidscan.txt\""
+                                                                : "attachment; filename=\"obd2mqtt-diagnose.txt\"");
     r->send(res);
   });
 

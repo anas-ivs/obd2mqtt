@@ -92,7 +92,7 @@ void publishProfile(int car) {
 static const char* const FIXED[][2] = {   // fixed per-car entities: component, object id
   {"sensor", "voltage_12v"}, {"binary_sensor", "car"}, {"binary_sensor", "car_awake"},
   {"binary_sensor", "battery_low"}, {"switch", "polling"}, {"sensor", "ble_rssi"},
-  {"sensor", "last_error"}, {"sensor", "profile"}, {"sensor", "last_data"}, {"sensor", "next_poll"}, {"button", "check_now"}};
+  {"sensor", "last_error"}, {"sensor", "profile"}, {"sensor", "last_data"}, {"sensor", "next_poll"}, {"button", "check_now"}, {"sensor", "pid_scan"}};
 
 static void removeCar(int car) {
   for (auto& id : announced[car]) removeConfig(car, "sensor", id);
@@ -230,6 +230,15 @@ static size_t sendCarDiscovery(int car) {
     d["icon"] = "mdi:car-info";
     publishConfig(car, "sensor", "profile", d);
   }
+  { // PID scan result (System → PID scan): summary as state, full result as attributes
+    JsonDocument d;
+    d["name"] = "PID scan";
+    d["state_topic"] = carTopic(car, "pid_scan");
+    d["json_attributes_topic"] = carTopic(car, "pid_scan/attributes");
+    d["entity_category"] = "diagnostic";
+    d["icon"] = "mdi:magnify-scan";
+    publishConfig(car, "sensor", "pid_scan", d);
+  }
   publishProfile(car);
   return now.size();
 }
@@ -317,6 +326,14 @@ void publishValue(int car, const String& id, double v, int precision) {
 void publishText(int car, const String& sub, const String& v, bool retain) {
   if (!mqtt.connected()) return;
   mqtt.publish(carTopic(car, sub).c_str(), v.c_str(), retain);
+}
+
+// Payloads larger than the MQTT buffer (PID scan result): streamed
+void publishLarge(int car, const String& sub, const String& v, bool retain) {
+  if (!mqtt.connected()) return;
+  if (!mqtt.beginPublish(carTopic(car, sub).c_str(), v.length(), retain)) return;
+  mqtt.write((const uint8_t*)v.c_str(), v.length());
+  mqtt.endPublish();
 }
 
 void publishBridge(const String& sub, const String& v, bool retain) {

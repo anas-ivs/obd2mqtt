@@ -12,7 +12,7 @@
 #include "mqtt_ha.h"
 #include "obd_parse.h"
 
-// Two cars, one BLE connection at a time: each car has its own state (values, timers, sleep/backoff);
+// Up to three cars, one BLE connection at a time: each car has its own state (values, timers, sleep/backoff);
 // the loop serves whichever car is due (connect → poll → disconnect → next car).
 namespace Poller {
 
@@ -821,6 +821,304 @@ static String diagReport() {
   return o;
 }
 
+// ---------------------------------------------------------------
+// PID scan: finds out what an unknown car answers. Independent of the car's profile:
+// auto protocol (ATSP0), supported mode 01 PIDs (bitmaps 0100/0120/…), every supported PID once,
+// VIN, MIL + fault codes (03/07/0A per ECU) and a list of maker-specific requests.
+// Text report → diagText (/api/diag), summary JSON → MQTT <car base>/pid_scan/attributes.
+
+// Standard mode 01 PIDs: name, unit and value from the data bytes (d = bytes after "41 xx")
+static bool std01(uint8_t pid, const std::vector<uint8_t>& d, String& name, String& val) {
+  auto A = [&](size_t i) { return i < d.size() ? (double)d[i] : NAN; };
+  double v = NAN; const char* u = "";
+  switch (pid) {
+    case 0x04: name = "Engine load"; v = A(0) * 100 / 255; u = "%"; break;
+    case 0x05: name = "Coolant temp"; v = A(0) - 40; u = "°C"; break;
+    case 0x0B: name = "Intake manifold pressure"; v = A(0); u = "kPa"; break;
+    case 0x0C: name = "RPM"; v = (A(0) * 256 + A(1)) / 4; u = "rpm"; break;
+    case 0x0D: name = "Speed"; v = A(0); u = "km/h"; break;
+    case 0x0F: name = "Intake air temp"; v = A(0) - 40; u = "°C"; break;
+    case 0x10: name = "MAF"; v = (A(0) * 256 + A(1)) / 100; u = "g/s"; break;
+    case 0x11: name = "Throttle"; v = A(0) * 100 / 255; u = "%"; break;
+    case 0x1F: name = "Run time since start"; v = A(0) * 256 + A(1); u = "s"; break;
+    case 0x21: name = "Distance with MIL on"; v = A(0) * 256 + A(1); u = "km"; break;
+    case 0x2F: name = "Fuel level"; v = A(0) * 100 / 255; u = "%"; break;
+    case 0x30: name = "Warm-ups since codes cleared"; v = A(0); break;
+    case 0x31: name = "Distance since codes cleared"; v = A(0) * 256 + A(1); u = "km"; break;
+    case 0x33: name = "Barometric pressure"; v = A(0); u = "kPa"; break;
+    case 0x42: name = "Control module voltage"; v = (A(0) * 256 + A(1)) / 1000; u = "V"; break;
+    case 0x46: name = "Ambient air temp"; v = A(0) - 40; u = "°C"; break;
+    case 0x4D: name = "Time with MIL on"; v = A(0) * 256 + A(1); u = "min"; break;
+    case 0x4E: name = "Time since codes cleared"; v = A(0) * 256 + A(1); u = "min"; break;
+    case 0x51: name = "Fuel type"; v = A(0); break;
+    case 0x5C: name = "Oil temp"; v = A(0) - 40; u = "°C"; break;
+    case 0x5E: name = "Fuel rate"; v = (A(0) * 256 + A(1)) / 20; u = "L/h"; break;
+    case 0xA6: name = "Odometer"; v = (A(0) * 16777216.0 + A(1) * 65536 + A(2) * 256 + A(3)) / 10; u = "km"; break;
+    case 0x01:
+      name = "MIL / DTC count";
+      if (d.empty()) return false;
+      val = String((d[0] & 0x80) ? "MIL ON" : "MIL off") + ", " + String(d[0] & 0x7F) + " code(s)";
+      return true;
+    default: return false;
+  }
+  if (isnan(v)) return false;
+  val = String(v, (v == (long)v) ? 0 : 2) + (strlen(u) ? String(" ") + u : String(""));
+  return true;
+}
+
+// Fault codes from a mode 03/07/0A response (b = bytes incl. the service byte 43/47/4A)
+static std::vector<String> decodeDtcs(const std::vector<uint8_t>& b) {
+  std::vector<String> out;
+  if (b.size() < 2) return out;
+  size_t start = 1;
+  // CAN (ISO 15765): byte 1 = number of codes
+  if ((b.size() - 2) % 2 == 0 && (size_t)b[1] * 2 == b.size() - 2) start = 2;
+  for (size_t i = start; i + 1 < b.size(); i += 2) {
+    uint16_t c = (b[i] << 8) | b[i + 1];
+    if (!c) continue;
+    char s[8];
+    snprintf(s, sizeof(s), "%c%X%03X", "PCBU"[c >> 14], (c >> 12) & 3, c & 0xFFF);
+    out.push_back(s);
+  }
+  return out;
+}
+
+// Every response line with the wanted prefix (e.g. "4100") – one per answering ECU (ATH0)
+static std::vector<std::vector<uint8_t>> allMessages(const String& raw, const String& prefix) {
+  std::vector<std::vector<uint8_t>> out;
+  String s = raw; s.toUpperCase();
+  int p = 0;
+  while (p < (int)s.length()) {
+    int e = s.indexOf('\r', p); if (e < 0) e = s.indexOf('\n', p); if (e < 0) e = s.length();
+    String l = s.substring(p, e), h;
+    p = e + 1;
+    for (char ch : l) if (isxdigit((unsigned char)ch)) h += ch;
+    if (!h.startsWith(prefix) || h.length() % 2) continue;
+    std::vector<uint8_t> b;
+    for (size_t i = 0; i + 1 < h.length(); i += 2) b.push_back((uint8_t)strtoul(h.substring(i, i + 2).c_str(), nullptr, 16));
+    out.push_back(b);
+  }
+  return out;
+}
+
+static String hexBytes(const std::vector<uint8_t>& b, size_t maxN = 400) {
+  String s;
+  for (size_t i = 0; i < b.size() && i < maxN; i++) { char x[4]; snprintf(x, sizeof(x), "%02X", b[i]); if (i) s += ' '; s += x; }
+  return s;
+}
+
+static String pidScanReport(JsonDocument& js) {
+  String o;
+  o.reserve(10000);
+  auto ln = [&](const String& s) { o += s; o += '\n'; };
+  const CarConfig& cc = ccfg();
+  ln("=== OBD2MQTT PID scan ===");
+  ln("Firmware: " FW_VERSION);
+  String ts;
+  if (timeValid()) {
+    time_t tn = time(nullptr); struct tm tmv; localtime_r(&tn, &tmv);
+    char tb[32]; strftime(tb, sizeof(tb), "%Y-%m-%d %H:%M:%S", &tmv);
+    ts = tb;
+    ln(String("Time: ") + tb);
+  }
+  ln(String("Car: ") + (C->idx + 1) + " – " + carName(C->idx));
+  js["time"] = ts;
+  js["firmware"] = FW_VERSION;
+  js["car"] = carName(C->idx);
+
+  setProgress("BLE");
+  Watchdog::step("pid scan");
+  dropLink();
+  C->currentHeader = "";
+  C->elmReady = false;   // normal polling runs the profile init again afterwards
+  String err;
+  bool con = false;
+  for (int a = 0; a < 3 && !con; a++) {
+    Watchdog::feed();
+    if (a) { ln(String("BLE attempt ") + a + " failed: " + err); delay(2000); }
+    err = "";
+    con = ElmBle::connect(cc, err);
+  }
+  if (!con) { ln(String("BLE connection failed: ") + err); js["error"] = "BLE: " + err; Watchdog::step("Poller"); return o; }
+  ln("BLE: RSSI " + String(ElmBle::rssi()) + " dBm");
+
+  // Init: auto protocol, no headers (one line per ECU), long timeout
+  ln("");
+  ln("--- Init ---");
+  for (const char* c : {"ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATAT1", "ATSTFF", "ATSP0", "ATI", "ATRV"}) {
+    Watchdog::feed();
+    String r;
+    elmCmd(c, r, !strcmp(c, "ATZ") ? 4000 : 0);
+    if (!strcmp(c, "ATZ")) delay(300);
+    ln(String(c) + " → " + oneLine(r, 80));
+    if (!strcmp(c, "ATRV")) js["voltage_12v"] = oneLine(r, 20);
+    if (!linkUp()) { ln("!!! BLE connection dropped"); js["error"] = "BLE dropped"; Watchdog::step("Poller"); return o; }
+  }
+
+  JsonObject raw = js["raw"].to<JsonObject>();   // request → raw answer (hex, all ECUs)
+  auto ask = [&](const String& cmd, String& r, uint32_t to = 0) -> bool {
+    Watchdog::feed();
+    bool ok = elmCmd(cmd, r, to);
+    return ok;
+  };
+  auto keep = [&](const String& key, const String& r) { raw[key] = oneLine(r, 160); };   // removed again on success
+
+  // First request: the dongle searches the protocol (can take ~10 s)
+  setProgress("protocol");
+  String r;
+  elmCmd("ATSH7DF", r);
+  ask("0100", r, 15000);
+  keep("7DF 0100", r);
+  ln("0100 → " + oneLine(r, 200));
+  String dp;
+  elmCmd("ATDPN", dp);
+  String dpt;
+  elmCmd("ATDP", dpt);
+  ln("Protocol: " + oneLine(dp, 20) + " – " + oneLine(dpt, 60));
+  js["protocol"] = oneLine(dpt, 60);
+  if (r.indexOf("41") < 0) {
+    ln("");
+    ln("!!! No answer to 0100 – ignition on / engine running? Maker-specific requests are still tried.");
+  }
+
+  // Supported PIDs (mode 01): bitmaps 00, 20, 40 … from every answering ECU
+  std::vector<uint8_t> sup;
+  {
+    uint8_t base = 0;
+    String rr = r;
+    while (true) {
+      char pre[5]; snprintf(pre, sizeof(pre), "41%02X", base);
+      auto msgs = allMessages(rr, pre);
+      uint32_t bm = 0;
+      for (auto& m : msgs) if (m.size() >= 6) bm |= (uint32_t)m[2] << 24 | (uint32_t)m[3] << 16 | (uint32_t)m[4] << 8 | m[5];
+      for (int i = 0; i < 32; i++) if (bm & (1UL << (31 - i))) { uint8_t p = base + 1 + i; if (p % 0x20) sup.push_back(p); }
+      if (!(bm & 1) || base >= 0xC0) break;
+      base += 0x20;
+      char c[5]; snprintf(c, sizeof(c), "01%02X", base);
+      setProgress(String("supported ") + c);
+      ask(c, rr);
+      keep(String("7DF ") + c, rr);
+      ln(String(c) + " → " + oneLine(rr, 200));
+    }
+  }
+  {
+    String l = "Supported mode 01 PIDs (" + String(sup.size()) + "):";
+    JsonArray sa = js["supported_01"].to<JsonArray>();
+    for (auto p : sup) { char x[4]; snprintf(x, sizeof(x), "%02X", p); l += ' '; l += x; sa.add(String(x)); }
+    ln(l);
+  }
+
+  // Every supported PID once
+  ln("");
+  ln("--- Mode 01 values ---");
+  JsonObject vals = js["values"].to<JsonObject>();
+  int idx = 0;
+  for (auto p : sup) {
+    idx++;
+    if (!linkUp()) { ln("!!! BLE connection dropped"); break; }
+    char c[5]; snprintf(c, sizeof(c), "01%02X", p);
+    setProgress(String("01 ") + idx + "/" + sup.size());
+    ask(c, r);
+    keep(String("7DF ") + c, r);
+    std::vector<uint8_t> b; std::string e;
+    bool ok = ObdParse::parseResponse(r.c_str(), c, b, e);
+    String name, val;
+    if (ok && b.size() > 2) {
+      std::vector<uint8_t> d(b.begin() + 2, b.end());
+      raw.remove(String("7DF ") + c);
+      vals[String(c)] = std01(p, d, name, val) ? name + ": " + val + " (" + hexBytes(d) + ")" : hexBytes(d);
+      ln(String(c) + " → " + hexBytes(b) + (name.length() ? "   = " + name + ": " + val : String("")));
+    } else ln(String(c) + " → " + oneLine(r, 120) + "  [" + e.c_str() + "]");
+  }
+
+  // VIN
+  ln("");
+  ln("--- Vehicle / fault codes ---");
+  setProgress("VIN");
+  ask("0902", r, 5000);
+  keep("7DF 0902", r);
+  {
+    std::vector<uint8_t> b; std::string e;
+    String vin;
+    if (ObdParse::parseResponse(r.c_str(), "0902", b, e))
+      for (size_t i = 2; i < b.size(); i++) if (b[i] >= 0x20 && b[i] < 0x7F) vin += (char)b[i];
+    if (vin.length() > 17) vin = vin.substring(vin.length() - 17);
+    ln("VIN (0902) → " + (vin.length() ? vin : oneLine(r, 120)));
+    if (vin.length()) js["vin"] = vin;
+  }
+
+  // Fault codes per ECU: stored (03), pending (07), permanent (0A)
+  JsonObject dj = js["dtc"].to<JsonObject>();
+  for (const char* ecu : {"7E0", "7E1"}) {
+    if (!linkUp()) break;
+    elmCmd(String("ATSH") + ecu, r);
+    for (const char* m : {"03", "07", "0A"}) {
+      setProgress(String("DTC ") + ecu + " " + m);
+      ask(m, r, 5000);
+      keep(String(ecu) + " " + m, r);
+      std::vector<uint8_t> b; std::string e;
+      String line = String(ecu) + " " + m + (m[1] == '3' ? " stored" : m[1] == '7' ? " pending" : " permanent") + " → ";
+      if (ObdParse::parseResponse(r.c_str(), m, b, e)) {
+        auto codes = decodeDtcs(b);
+        JsonArray a = dj[String(ecu) + "_" + m].to<JsonArray>();
+        for (auto& x : codes) a.add(x);
+        String cs;
+        for (auto& x : codes) cs += (cs.length() ? ", " : "") + x;
+        line += hexBytes(b) + "   = " + (codes.empty() ? String("none") : cs);
+      } else line += oneLine(r, 120) + "  [" + e.c_str() + "]";
+      ln(line);
+    }
+  }
+
+  // Maker-specific requests (Hyundai/Kia): cluster, engine ECU, gearbox. Raw bytes only –
+  // decoded later from these answers.
+  ln("");
+  ln("--- Maker-specific (raw, B0 = first byte) ---");
+  static const char* const EXT[][2] = {
+    {"7C6", "22B002"}, {"7C6", "22B001"}, {"7C6", "22B003"},
+    {"7E0", "2101"}, {"7E0", "2102"}, {"7E0", "2103"}, {"7E0", "2105"}, {"7E0", "2106"}, {"7E0", "2127"},
+    {"7E0", "22ED03"}, {"7E0", "22E001"}, {"7E0", "22E004"}, {"7E0", "1A80"},
+    {"7E1", "2101"}, {"7E1", "2102"}, {"7E1", "22E001"},
+    {"7A0", "22B008"}, {"7A0", "22C00B"}, {"7D1", "22C101"},
+  };
+  JsonObject ext = js["ext"].to<JsonObject>();
+  String curH;
+  int n = 0, nOk = 0;
+  for (auto& x : EXT) {
+    n++;
+    if (!linkUp()) { ln("!!! BLE connection dropped"); break; }
+    setProgress(String("ext ") + n + "/" + (sizeof(EXT) / sizeof(EXT[0])));
+    if (curH != x[0]) { elmCmd(String("ATSH") + x[0], r); curH = x[0]; }
+    ask(x[1], r, 5000);
+    String key = String(x[0]) + " " + x[1];
+    keep(key, r);
+    std::vector<uint8_t> b; std::string e;
+    if (ObdParse::parseResponse(r.c_str(), x[1], b, e)) {
+      nOk++;
+      raw.remove(key);
+      ext[key] = hexBytes(b);
+      ln("[" + key + "] " + String(b.size()) + " bytes:");
+      for (size_t i = 0; i < b.size(); i += 8) {
+        String l = "  ";
+        for (size_t k = i; k < i + 8 && k < b.size(); k++) { char s[12]; snprintf(s, sizeof(s), " B%u=%02X", (unsigned)k, b[k]); l += s; }
+        ln(l);
+      }
+    } else {
+      ext[key] = e.c_str();
+      ln("[" + key + "] " + oneLine(r, 120) + "  [" + e.c_str() + "]");
+    }
+  }
+  ln("");
+  ln("--- Summary ---");
+  ln(String("Mode 01 PIDs: ") + sup.size() + ", maker-specific answers: " + nOk + " / " + n);
+  js["ext_ok"] = nOk;
+  dropLink();
+  C->currentHeader = "";
+  C->elmReady = false;
+  Watchdog::step("Poller");
+  return o;
+}
+
 static void runJob(bool quickOnly) {
   Job j;
   {
@@ -828,7 +1126,7 @@ static void runJob(bool quickOnly) {
     if (job.state != "pending") return;
     // between PIDs only terminal/test jobs for the car being polled; scan and diagnostics
     // (or the other car) would tear down the connection
-    if (quickOnly && (job.type == JOB_SCAN || job.type == JOB_DIAG || job.car != C->idx)) return;
+    if (quickOnly && (job.type == JOB_SCAN || job.type == JOB_DIAG || job.type == JOB_PIDSCAN || job.car != C->idx)) return;
     job.state = "running";
     j = job;
   }
@@ -846,6 +1144,26 @@ static void runJob(bool quickOnly) {
     }
     r["ok"] = true;
     clog("%s", "Diagnostic report done");
+  } else if (j.type == JOB_PIDSCAN) {
+    clog("%s", "PID scan started…");
+    JsonDocument js;
+    String rep = pidScanReport(js);
+    r["len"] = rep.length();
+    {
+      std::lock_guard<std::mutex> lk(mtx);
+      diagText = "";
+      diagText = std::move(rep);
+    }
+    String sum = js["error"].is<const char*>() ? String("failed: ") + js["error"].as<const char*>()
+                 : String(js["supported_01"].size()) + " PIDs, " + js["ext_ok"].as<int>() + " extra";
+    String when = js["time"] | "";
+    String att;
+    serializeJson(js, att);
+    js.clear();
+    MqttHa::publishLarge(C->idx, "pid_scan/attributes", att);
+    MqttHa::publishText(C->idx, "pid_scan", (when.length() ? when + " · " : String("")) + sum);
+    r["ok"] = true;
+    clog("PID scan done (%s, %u bytes to MQTT)", sum.c_str(), (unsigned)att.length());
   } else if (j.type == JOB_SCAN) {
     Watchdog::step("BLE scan");
     dropLink();

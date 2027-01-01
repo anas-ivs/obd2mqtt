@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.24
+- Third car slot: car 3 “KGC” (Kia Grand Carnival, MPV), off by default, topic obd2mqtt/car3, own Home Assistant device; placeholder profile “Kia Grand Carnival (KGC)” with standard PIDs (fuel level, odometer, check engine light, fault code count) until the PID scan shows what the car answers
+- New: System → PID scan – auto protocol, 12 V, all supported mode 01 PIDs with decoded values, VIN, check engine light, fault codes (stored / pending / permanent, engine and gearbox) and Hyundai/Kia-specific requests with raw bytes; copy / download, and sent to Home Assistant as sensor “PID scan” (details as attributes)
+- Built on 0.7.11: the changes of 0.7.12–0.7.23 are not included
+
 ## 0.7.11
 - Charging values no longer stuck: if a car delivers no data for 30 min (driven off while charging, dongle unreachable, or nothing since a restart), charging, DC charging, charging power and HV current are set to 0 once (log: “No data for 30 min – charging values reset to 0”). Setting “Reset charging values after no data for”, 0 = off. SoC, odometer etc. keep their last value; a charging car is polled every minute and never hits the timer
 

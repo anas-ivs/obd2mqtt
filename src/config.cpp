@@ -13,6 +13,10 @@ AppConfig::AppConfig() {
   cars[1].deviceName = "EV6";
   cars[1].mqttBase = "obd2mqtt/car2";
   cars[1].profile = "ev6";
+  cars[2].name = "KGC";
+  cars[2].deviceName = "KGC";
+  cars[2].mqttBase = "obd2mqtt/car3";
+  cars[2].profile = "kgc";
 }
 
 AppConfig cfg;
@@ -160,7 +164,7 @@ void configFromJson(JsonVariantConst s) {
   str("mqtt_base", cfg.mqttBase);
   str("ha_prefix", cfg.haPrefix);
   if (s["cars"].is<JsonArrayConst>()) {
-    // [ {car 1 keys}, {car 2 keys} ] – an entry may be empty/null to leave that car unchanged
+    // [ {car 1 keys}, {car 2 keys}, {car 3 keys} ] – an entry may be empty/null to leave that car unchanged
     int i = 0;
     for (JsonVariantConst c : s["cars"].as<JsonArrayConst>()) {
       if (i >= NCARS) break;

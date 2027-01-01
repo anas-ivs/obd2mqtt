@@ -173,8 +173,33 @@ static const char PROFILE_EV6[] PROGMEM = R"JSON({
   ]
 })JSON";
 
+// Kia Grand Carnival YP 2019 2.2 CRDi (MPV) – placeholder with standard OBD2 PIDs only.
+// Which PIDs the car really answers is unknown until the PID scan (System → PID scan) has been run;
+// the profile is then rebuilt from the scan results.
+static const char PROFILE_KGC[] PROGMEM = R"JSON({
+  "name": "Kia Grand Carnival (KGC)",
+  "model": "Kia Grand Carnival YP 2.2 CRDi",
+  "init": ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"],
+  "pids": [
+    { "id": "fuel_level", "name": "Fuel level", "header": "7DF", "cmd": "012F",
+      "formula": "B2*100/255", "unit": "%", "icon": "mdi:gas-station",
+      "interval": 300, "min": 0, "max": 100, "precision": 0, "enabled": true },
+    { "id": "odometer", "name": "Odometer", "header": "7DF", "cmd": "01A6",
+      "formula": "(B2*16777216+B3*65536+B4*256+B5)/10", "unit": "km", "device_class": "distance",
+      "state_class": "total_increasing", "icon": "mdi:counter",
+      "interval": 1800, "min": 1, "max": 2000000, "precision": 0, "enabled": true },
+    { "id": "mil", "name": "Check engine light", "header": "7DF", "cmd": "0101",
+      "formula": "bit(B2,7)", "icon": "mdi:engine-outline",
+      "interval": 600, "min": 0, "max": 1, "precision": 0, "enabled": true },
+    { "id": "dtc_count", "name": "Fault codes", "header": "7DF", "cmd": "0101",
+      "formula": "B2-128*bit(B2,7)", "icon": "mdi:alert-outline",
+      "interval": 600, "min": 0, "max": 127, "precision": 0, "enabled": true }
+  ]
+})JSON";
+
 struct DefaultProfile { const char* file; const char* json; };
 static const DefaultProfile DEFAULT_PROFILES[] = {
   { "ioniq5", PROFILE_IONIQ5 },
   { "ev6",    PROFILE_EV6 },
+  { "kgc",    PROFILE_KGC },
 };

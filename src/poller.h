@@ -3,7 +3,7 @@
 #include <ArduinoJson.h>
 #include <mutex>
 
-// Polling logic: connect BLE, init, poll PIDs cyclically, publish values – for up to two cars
+// Polling logic: connect BLE, init, poll PIDs cyclically, publish values – for up to three cars
 // (index 0/1), one BLE connection at a time.
 // Runs exclusively in the Arduino loop() task; the web UI communicates via jobs/flags.
 namespace Poller {
@@ -24,7 +24,7 @@ void setPaused(bool p, bool bleOff = false); // e.g. during OTA; bleOff: also sw
 bool bleStopped();                            // Bluetooth stack off (only a restart turns it back on)
 bool isPaused();
 
-enum JobType { JOB_RAW, JOB_TEST, JOB_SCAN, JOB_DIAG };
+enum JobType { JOB_RAW, JOB_TEST, JOB_SCAN, JOB_DIAG, JOB_PIDSCAN };
 void setDebug(uint32_t minutes);              // diagnostic log for N minutes (0 = off)
 size_t diagChunk(size_t offset, uint8_t* buf, size_t maxLen);   // last diagnostic report (text)
 bool submitJob(JobType t, int car, const String& header, const String& cmd, const String& formula,

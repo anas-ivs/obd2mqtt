@@ -112,7 +112,8 @@ mark{background:#ffe58a;color:#000;border-radius:3px;padding:0 1px}
 <li>Under <b>Cars</b> click <b>Scan for dongles</b> (takes 6 s).</li>
 <li>Click <b>Use for …</b> next to the matching entry for car 1 (and for car 2 with its own dongle) – entries marked with ★ are most likely OBD dongles. Leave the UUID fields empty, they are detected automatically. After the first connection the detected dongle (name, type, ELM version) is shown in the car's card on the Status tab. Dongles whose MAC changes on every power-up (e.g. vLinker MC+) are found by their Bluetooth name instead: picking a dongle with a random address sets <b>Find dongle by</b> to “Bluetooth name” automatically.</li>
 </ol>
-<p><b>Two cars:</b> enable car 2, give it a name, a Home Assistant device name, a base topic (default <code>obd2mqtt/car2</code>), its profile and its dongle. The ESP32 connects to one car at a time and serves whichever car is due – a charging car is polled every cycle, a sleeping car only gets a short voltage check. While one car is being polled, the other waits a few seconds.</p>
+<p><b>Up to three cars:</b> enable car 2 or car 3 (car 3 = KGC, Kia Grand Carnival), give it a name, a Home Assistant device name, a base topic (default <code>obd2mqtt/car2</code> / <code>obd2mqtt/car3</code>), its profile and its dongle. The ESP32 connects to one car at a time and serves whichever car is due – a charging car is polled every cycle, a sleeping car only gets a short voltage check. While one car is being polled, the others wait a few seconds.</p>
+<p><b>PID scan</b> (System tab): for a car without a tested profile. Pick the car, switch the ignition on (or start the engine) and press <i>Scan car</i>. It detects the protocol, lists every supported standard PID with its value, reads the VIN, check engine light and fault codes, and tries known Hyundai/Kia requests with raw bytes. The result can be copied or downloaded and is sent to Home Assistant as the car’s “PID scan” sensor.</p>
 <h3>4.5 Save</h3>
 <p>Click <b>Save &amp; restart</b>. The ESP32 now connects to your WiFi. Afterwards you can reach it at <code>http://obd2mqtt.local</code> or at the IP address assigned by your router (see the device list of your router).</p>
 <h3>4.6 Choose the vehicle profile</h3>
@@ -240,7 +241,7 @@ mark{background:#ffe58a;color:#000;border-radius:3px;padding:0 1px}
 
 <section id="led">
 <h2>10a. Status LED</h2>
-<p>ESP32-S3 and ESP32-C3 boards have an RGB LED that shows what the bridge is doing. With two cars it shows the car currently being served; the most important state wins (e.g. a firmware update over everything else).</p>
+<p>ESP32-S3 and ESP32-C3 boards have an RGB LED that shows what the bridge is doing. With more than one car it shows the car currently being served; the most important state wins (e.g. a firmware update over everything else).</p>
 <table>
 <tr><th>LED</th><th>Meaning</th></tr>
 <tr><td><span style="display:inline-block;width:11px;height:11px;border-radius:50%;background:#3b82f6;border:1px solid #8888;vertical-align:-1px;margin-right:6px"></span>Blue, slow blink</td><td>Connecting to the dongle (searching / pairing)</td></tr>

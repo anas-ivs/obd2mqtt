@@ -16,7 +16,7 @@
 
 
 // ---------- Per-car settings (one dongle per car) ----------
-static const int NCARS = 2;
+static const int NCARS = 3;
 struct CarConfig {
   bool enabled = false;                 // car 2 is optional
   String name;                          // display name in the web UI, e.g. "IONIQ 5"
