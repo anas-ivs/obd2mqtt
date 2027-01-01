@@ -173,25 +173,25 @@ static const char PROFILE_EV6[] PROGMEM = R"JSON({
   ]
 })JSON";
 
-// Kia Grand Carnival YP 2019 2.2 CRDi (MPV) – placeholder with standard OBD2 PIDs only.
-// Which PIDs the car really answers is unknown until the PID scan (System → PID scan) has been run;
-// the profile is then rebuilt from the scan results.
+// Kia Grand Carnival YP 2019 2.2 CRDi (MPV) – built from the PID scan of the car (0.7.24).
+// The car supports neither 012F (fuel) nor 01A6 (odometer); both come from the instrument cluster (7C6 22B002).
+// Fuel (litres) and odometer were compared with the dashboard.
 static const char PROFILE_KGC[] PROGMEM = R"JSON({
   "name": "Kia Grand Carnival (KGC)",
   "model": "Kia Grand Carnival YP 2.2 CRDi",
   "init": ["ATZ", "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0"],
   "pids": [
-    { "id": "fuel_level", "name": "Fuel level", "header": "7DF", "cmd": "012F",
-      "formula": "B2*100/255", "unit": "%", "icon": "mdi:gas-station",
-      "interval": 300, "min": 0, "max": 100, "precision": 0, "enabled": true },
-    { "id": "odometer", "name": "Odometer", "header": "7DF", "cmd": "01A6",
-      "formula": "(B2*16777216+B3*65536+B4*256+B5)/10", "unit": "km", "device_class": "distance",
+    { "id": "fuel_level", "name": "Fuel level", "header": "7C6", "cmd": "22B002",
+      "formula": "B7/2", "unit": "L", "icon": "mdi:gas-station",
+      "interval": 300, "min": 0, "max": 100, "precision": 1, "enabled": true },
+    { "id": "odometer", "name": "Odometer", "header": "7C6", "cmd": "22B002",
+      "formula": "B9*65536+B10*256+B11", "unit": "km", "device_class": "distance",
       "state_class": "total_increasing", "icon": "mdi:counter",
-      "interval": 1800, "min": 1, "max": 2000000, "precision": 0, "enabled": true },
-    { "id": "mil", "name": "Check engine light", "header": "7DF", "cmd": "0101",
+      "interval": 300, "min": 1, "max": 2000000, "precision": 0, "enabled": true },
+    { "id": "mil", "name": "Check engine light", "header": "7E0", "cmd": "0101",
       "formula": "bit(B2,7)", "icon": "mdi:engine-outline",
       "interval": 600, "min": 0, "max": 1, "precision": 0, "enabled": true },
-    { "id": "dtc_count", "name": "Fault codes", "header": "7DF", "cmd": "0101",
+    { "id": "dtc_count", "name": "Fault codes", "header": "7E0", "cmd": "0101",
       "formula": "B2-128*bit(B2,7)", "icon": "mdi:alert-outline",
       "interval": 600, "min": 0, "max": 127, "precision": 0, "enabled": true }
   ]
